@@ -22,22 +22,22 @@ export function buildArena(id: ArenaId): ArenaBuild {
   tex.magFilter = THREE.NearestFilter;
   tex.minFilter = THREE.LinearFilter;
 
-  // Large crisp pixel-art stage backdrop positioned right behind the fighters
+  // Oversized crisp pixel-art stage backdrop so it fills 100% of ultrawide screens with zero bottom/side gaps
   const bgPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(34, 19.1),
+    new THREE.PlaneGeometry(44, 24.75),
     new THREE.MeshBasicMaterial({ map: tex, depthWrite: false })
   );
-  bgPlane.position.set(0, 6.2, -5.2);
+  bgPlane.position.set(0, 5.1, -5.2);
   group.add(bgPlane);
 
-  // Invisible-ish wet floor plane that subtly grounds shadows & reflects tint
+  // Subtle wet floor plane that grounds shadows & reflects tint
   const floorMat = new THREE.MeshBasicMaterial({
     color: id === 'overpass' ? 0x0b1220 : id === 'tram' ? 0x0f1724 : 0x10141a,
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.24,
     depthWrite: false,
   });
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(36, 10), floorMat);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(46, 12), floorMat);
   floor.rotation.x = -Math.PI / 2;
   floor.position.set(0, -0.01, -0.2);
   group.add(floor);

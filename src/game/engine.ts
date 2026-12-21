@@ -600,11 +600,11 @@ export class GameEngine {
       this.updateCamera(dt);
       this.updateOverlays();
     } else {
-      // Gentle idle camera orbit on title / character select screen
-      this.camera.position.x = Math.sin(this.globalTime * 0.25) * 1.4;
-      this.camera.position.y = 3.2;
-      this.camera.position.z = 11.8;
-      this.camera.lookAt(0, 1.5, 0);
+      // Gentle idle camera sway on title / character select screen (kept squarely inside stage bounds)
+      this.camera.position.x = Math.sin(this.globalTime * 0.22) * 0.9;
+      this.camera.position.y = 3.1;
+      this.camera.position.z = 11.4;
+      this.camera.lookAt(0, 2.2, -1.5);
     }
 
     this.renderer.render(this.scene, this.camera);
