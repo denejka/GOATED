@@ -30,13 +30,13 @@ export function buildArena(id: ArenaId): ArenaBuild {
   tex.magFilter = THREE.NearestFilter;
   tex.minFilter = THREE.LinearFilter;
 
-  // True 16:9 stage backdrop sized so ~88% of the full pixel-art scene is visible at FOV 52
-  // (zero over-zoom, room to pan smoothly left/right with fighters, zero black edge gaps)
+  // Extended 1440x1080 stage backdrop: original 16:9 art stays at identical world coordinates
+  // while the extra bottom pavement fills cleanly behind the HUD footer with zero dark-blue gap
   const bgPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(34, 19.125),
+    new THREE.PlaneGeometry(34, 25.5),
     new THREE.MeshBasicMaterial({ map: tex, depthWrite: false })
   );
-  bgPlane.position.set(0, cfg.y, -5.2);
+  bgPlane.position.set(0, cfg.y - 3.1875, -5.2);
   group.add(bgPlane);
 
   // Subtle translucent wet-floor tint to anchor fighter contact shadows without covering artwork
