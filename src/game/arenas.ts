@@ -12,11 +12,12 @@ export interface ArenaBuild {
 
 const bgLoader = new THREE.TextureLoader();
 
-// Per-arena vertical offset so the painted floor/tracks sit squarely beneath fighters' boots (Y = 0)
+// Per-arena vertical offset computed so camera ray through fighters' boots (Y=0, Z=0)
+// hits the exact painted fighting floor/rails/asphalt on the background plane at Z=-5.2
 const ARENA_LAYOUT: Record<ArenaId, { y: number; bgHex: number; floorOpacity: number }> = {
-  tram: { y: 6.2, bgHex: 0x0c131c, floorOpacity: 0.16 },
-  overpass: { y: 6.6, bgHex: 0x0b1018, floorOpacity: 0.14 },
-  courtyard: { y: 6.4, bgHex: 0x0d1218, floorOpacity: 0.14 },
+  tram: { y: 8.2, bgHex: 0x0c131c, floorOpacity: 0.14 },
+  overpass: { y: 9.0, bgHex: 0x0b1018, floorOpacity: 0.12 },
+  courtyard: { y: 9.1, bgHex: 0x0d1218, floorOpacity: 0.12 },
 };
 
 export function buildArena(id: ArenaId): ArenaBuild {

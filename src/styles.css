@@ -533,7 +533,10 @@ body,
 .controls-hint {
   font-size: 11px;
   letter-spacing: 0.06em;
-  color: #9ca0ac;
+  color: #cfd2dc;
+  background: rgba(8, 8, 12, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 5px 10px;
 }
 
 .controls-hint b {
