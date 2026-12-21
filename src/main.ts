@@ -293,7 +293,12 @@ function renderUI(): void {
                 </div>
                 ${
                   net.roomCode && net.isHost
-                    ? `<div class="room-code-box">${net.roomCode}</div>`
+                    ? `
+                      <div style="display:flex;gap:8px;align-items:stretch">
+                        <div class="room-code-box" style="flex:1">${net.roomCode}</div>
+                        <button class="ghost-btn" id="copy-code-btn" style="padding:0 16px">Копировать</button>
+                      </div>
+                    `
                     : ''
                 }
                 <button class="cta-btn" id="create-room-btn" style="width:100%">Создать комнату</button>
@@ -386,6 +391,15 @@ function renderUI(): void {
 
     const createBtn = document.getElementById('create-room-btn');
     if (createBtn) createBtn.onclick = () => net.createRoom();
+
+    const copyBtn = document.getElementById('copy-code-btn');
+    if (copyBtn) {
+      copyBtn.onclick = () => {
+        navigator.clipboard?.writeText(net.roomCode).catch(() => {});
+        copyBtn.textContent = 'Скопировано';
+        setTimeout(() => { copyBtn.textContent = 'Копировать'; }, 1200);
+      };
+    }
 
     const joinInput = document.getElementById('join-code') as HTMLInputElement | null;
     if (joinInput) {

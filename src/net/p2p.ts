@@ -50,12 +50,32 @@ export interface NetStatePayload {
 export type ConnectionStatus = 'idle' | 'creating' | 'waiting' | 'connecting' | 'connected' | 'error';
 
 const PEER_CONFIG = {
+  host: '0.peerjs.com',
+  port: 443,
+  secure: true,
+  path: '/',
   debug: 0,
-  pingInterval: 5000,
+  pingInterval: 3000,
   config: {
     iceServers: [
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:global.stun.twilio.com:3478' },
+      {
+        urls: 'turn:openrelay.metered.ca:80',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      },
+      {
+        urls: 'turn:openrelay.metered.ca:443',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      },
+      {
+        urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      },
     ],
   },
 };
@@ -96,12 +116,14 @@ export class P2PManager {
       this.attachConnection(connection);
     });
     this.peer.on('disconnected', () => {
-      if (this.peer && !this.peer.destroyed && this.retryCount < 3) {
+      if (this.peer && !this.peer.destroyed && this.retryCount < 5) {
         this.retryCount += 1;
-        this.setStatus('creating', `переподключение (${this.retryCount}/3)...`);
+        this.setStatus('creating', `переподключение (${this.retryCount}/5)...`);
         setTimeout(() => {
           try { this.peer?.reconnect(); } catch {}
-        }, 1200);
+        }, 900);
+      } else {
+        this.setStatus('error', 'Соединение потеряно. Создайте комнату заново.');
       }
     });
     this.peer.on('error', (err) => {
@@ -110,51 +132,76 @@ export class P2PManager {
         return;
       }
       if (err.type === 'network' || err.type === 'server-error') {
-        this.setStatus('error', 'Нет связи с сигнальным сервером');
+        this.setStatus('error', 'Нет связи с сервером. Проверьте сеть или VPN.');
         return;
       }
-      this.setStatus('error', err.message || 'Ошибка P2P соединения');
+      this.setStatus('error', err.message || 'Ошибка соединения');
     });
   }
 
   public joinRoom(code: string): void {
-    const clean = code.trim().toUpperCase();
+    const clean = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (clean.length < 3) {
       this.setStatus('error', 'Введите код комнаты');
       return;
     }
     this.disconnect();
+    this.retryCount = 0;
     this.isHost = false;
     this.roomCode = clean;
     this.setStatus('connecting', clean);
 
     this.peer = new Peer(PEER_CONFIG);
     this.peer.on('open', () => {
-      const connection = this.peer!.connect(`goated-mk-${clean}`, { reliable: true });
+      const connection = this.peer!.connect(`goated-mk-${clean}`, {
+        reliable: true,
+        serialization: 'json',
+      });
       this.attachConnection(connection);
     });
+    this.peer.on('disconnected', () => {
+      if (this.peer && !this.peer.destroyed && this.retryCount < 3) {
+        this.retryCount += 1;
+        setTimeout(() => {
+          try { this.peer?.reconnect(); } catch {}
+        }, 900);
+      }
+    });
     this.peer.on('error', (err) => {
-      if (err.type === 'network' || err.type === 'server-error') {
-        this.setStatus('error', 'Не удалось связаться с сервером PeerJS');
+      if (err.type === 'peer-unavailable') {
+        this.setStatus('error', `Комната ${clean} не найдена — хост не в сети или закрыл вкладку.`);
         return;
       }
-      this.setStatus('error', err.message || 'Комната не найдена');
+      if (err.type === 'network' || err.type === 'server-error') {
+        this.setStatus('error', 'Нет связи с сервером. Проверьте сеть или VPN.');
+        return;
+      }
+      this.setStatus('error', err.message || 'Не удалось подключиться');
     });
   }
 
   private attachConnection(connection: DataConnection): void {
     this.conn = connection;
+    const timeout = setTimeout(() => {
+      if (this.conn === connection && !connection.open) {
+        this.setStatus('error', 'Таймаут подключения. Проверьте код или VPN.');
+      }
+    }, 12000);
+
     connection.on('open', () => {
+      clearTimeout(timeout);
       this.setStatus('connected', this.roomCode);
     });
     connection.on('data', (data) => {
       this.onMessage?.(data as NetMessage);
     });
     connection.on('close', () => {
+      clearTimeout(timeout);
       this.setStatus('idle', 'Соперник отключился');
       this.conn = null;
     });
     connection.on('error', () => {
+      clearTimeout(timeout);
       this.setStatus('error', 'Сбой канала данных');
     });
   }
