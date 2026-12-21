@@ -44,6 +44,7 @@ export interface NetStatePayload {
   p2Wins: number;
   phase: string;
   banner: string;
+  bannerSub: string;
   noirTimer: number;
 }
 

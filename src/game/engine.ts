@@ -280,8 +280,8 @@ export class GameEngine {
     const spec2 = getFighter(p2Id);
     const mirror = p1Id === p2Id;
 
-    this.p1 = this.createRuntime('p1', spec1, -3.4, 1, false);
-    this.p2 = this.createRuntime('p2', spec2, 3.4, -1, mirror);
+    this.p1 = this.createRuntime('p1', spec1, -2.15, 1, false);
+    this.p2 = this.createRuntime('p2', spec2, 2.15, -1, mirror);
     this.scene.add(this.p1.rig.root, this.p2.rig.root);
 
     this.round = 1;
@@ -327,6 +327,7 @@ export class GameEngine {
     this.p2.wins = payload.p2Wins;
     this.phase = payload.phase as 'intro' | 'fight' | 'ko' | 'matchOver';
     this.banner = payload.banner;
+    this.bannerSub = payload.bannerSub ?? '';
     this.noirTimer = payload.noirTimer;
     this.emitHud();
   }
@@ -438,8 +439,8 @@ export class GameEngine {
       f.blockHoldTime = 99;
       f.attackLockout = 0;
     };
-    resetF(this.p1, -3.4, 1);
-    resetF(this.p2, 3.4, -1);
+    resetF(this.p1, -2.15, 1);
+    resetF(this.p2, 2.15, -1);
     this.emitHud();
   }
 
@@ -1405,6 +1406,7 @@ export class GameEngine {
       p2Wins: this.p2.wins,
       phase: this.phase,
       banner: this.banner,
+      bannerSub: this.bannerSub,
       noirTimer: this.noirTimer,
     });
   }

@@ -47,22 +47,28 @@ net.onStatus = (status, info) => {
 net.onMessage = (msg) => {
   if (msg.type === 'ready' && net.isHost) {
     p2Pick = msg.fighterId;
-    arenaPick = arenaPick || msg.arenaId;
-    net.send({ type: 'start', p1: p1Pick, p2: p2Pick, arena: arenaPick });
+    const chosenArena = randomArenaMode ? randomArenaId() : arenaPick;
+    arenaPick = chosenArena;
+    net.send({ type: 'start', p1: p1Pick, p2: p2Pick, arena: chosenArena });
     onlineModalOpen = false;
-    startBattle(true);
+    startBattle(true, chosenArena);
   } else if (msg.type === 'start' && !net.isHost) {
     p1Pick = msg.p1;
     p2Pick = msg.p2;
     arenaPick = msg.arena;
     onlineModalOpen = false;
-    startBattle(false);
+    startBattle(false, msg.arena);
   } else if (msg.type === 'input' && net.isHost) {
     engine.setRemoteInput(msg.input);
   } else if (msg.type === 'state' && !net.isHost) {
     engine.applyNetState(msg.payload);
   } else if (msg.type === 'rematch') {
-    startBattle(net.isHost);
+    if (net.isHost) {
+      const chosenArena = randomArenaMode ? randomArenaId() : arenaPick;
+      arenaPick = chosenArena;
+      net.send({ type: 'start', p1: p1Pick, p2: p2Pick, arena: chosenArena });
+      startBattle(true, chosenArena);
+    }
   }
 };
 
@@ -86,10 +92,12 @@ engine.onHudUpdate = (snap) => {
   if (screen === 'game') updateHudDom(snap);
 };
 
-function startBattle(isHost = true): void {
+function startBattle(isHost = true, forcedArena?: ArenaId): void {
   screen = 'game';
   latestHud = null;
-  if (isHost && randomArenaMode) {
+  if (forcedArena) {
+    arenaPick = forcedArena;
+  } else if (isHost && randomArenaMode) {
     arenaPick = randomArenaId();
   }
   engine.aiDifficulty = aiDiff;
