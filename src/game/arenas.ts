@@ -12,12 +12,12 @@ export interface ArenaBuild {
 
 const bgLoader = new THREE.TextureLoader();
 
-// Each arena uses the PURE 16:9 artwork (no mirrored strips), sized generously so it fills
-// 100% of 16:9 / 16:10 / 4:3 viewports edge-to-edge while keeping the painted floor aligned at Y=0.
+// Extended 1440x1080 backdrops (810px art + 270px progressive-blur reflection).
+// bgPlane keeps the original 16:9 art anchored cleanly beneath fighters' boots at Y=0.
 const ARENA_LAYOUT: Record<ArenaId, { y: number; bgHex: number; floorOpacity: number }> = {
-  tram: { y: 6.4, bgHex: 0x0c131c, floorOpacity: 0.14 },
-  overpass: { y: 6.8, bgHex: 0x0b1018, floorOpacity: 0.12 },
-  courtyard: { y: 6.9, bgHex: 0x0d1218, floorOpacity: 0.12 },
+  tram: { y: 6.2, bgHex: 0x0c131c, floorOpacity: 0.14 },
+  overpass: { y: 6.6, bgHex: 0x0b1018, floorOpacity: 0.12 },
+  courtyard: { y: 6.4, bgHex: 0x0d1218, floorOpacity: 0.12 },
 };
 
 export function buildArena(id: ArenaId): ArenaBuild {
@@ -32,10 +32,10 @@ export function buildArena(id: ArenaId): ArenaBuild {
   tex.minFilter = THREE.LinearFilter;
 
   const bgPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(39.2, 22.05),
+    new THREE.PlaneGeometry(34, 25.5),
     new THREE.MeshBasicMaterial({ map: tex, depthWrite: false })
   );
-  bgPlane.position.set(0, cfg.y, -5.2);
+  bgPlane.position.set(0, cfg.y - 3.1875, -5.2);
   group.add(bgPlane);
 
   const floorMat = new THREE.MeshBasicMaterial({
