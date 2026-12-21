@@ -12,9 +12,17 @@ export interface ArenaBuild {
 
 const bgLoader = new THREE.TextureLoader();
 
+// Per-arena vertical offset so the painted floor/tracks sit squarely beneath fighters' boots (Y = 0)
+const ARENA_LAYOUT: Record<ArenaId, { y: number; bgHex: number; floorOpacity: number }> = {
+  tram: { y: 6.2, bgHex: 0x0c131c, floorOpacity: 0.16 },
+  overpass: { y: 6.6, bgHex: 0x0b1018, floorOpacity: 0.14 },
+  courtyard: { y: 6.4, bgHex: 0x0d1218, floorOpacity: 0.14 },
+};
+
 export function buildArena(id: ArenaId): ArenaBuild {
   const group = new THREE.Group();
   const animated: ((t: number) => void)[] = [];
+  const cfg = ARENA_LAYOUT[id];
 
   const imgUrl = `./arenas/${id}.jpg`;
   const tex = bgLoader.load(imgUrl);
@@ -22,49 +30,34 @@ export function buildArena(id: ArenaId): ArenaBuild {
   tex.magFilter = THREE.NearestFilter;
   tex.minFilter = THREE.LinearFilter;
 
-  // Oversized crisp pixel-art stage backdrop so it fills 100% of ultrawide screens with zero bottom/side gaps
+  // True 16:9 stage backdrop sized so ~88% of the full pixel-art scene is visible at FOV 52
+  // (zero over-zoom, room to pan smoothly left/right with fighters, zero black edge gaps)
   const bgPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(44, 24.75),
+    new THREE.PlaneGeometry(34, 19.125),
     new THREE.MeshBasicMaterial({ map: tex, depthWrite: false })
   );
-  bgPlane.position.set(0, 5.1, -5.2);
+  bgPlane.position.set(0, cfg.y, -5.2);
   group.add(bgPlane);
 
-  // Subtle wet floor plane that grounds shadows & reflects tint
+  // Subtle translucent wet-floor tint to anchor fighter contact shadows without covering artwork
   const floorMat = new THREE.MeshBasicMaterial({
-    color: id === 'overpass' ? 0x0b1220 : id === 'tram' ? 0x0f1724 : 0x10141a,
+    color: cfg.bgHex,
     transparent: true,
-    opacity: 0.24,
+    opacity: cfg.floorOpacity,
     depthWrite: false,
   });
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(46, 12), floorMat);
   floor.rotation.x = -Math.PI / 2;
-  floor.position.set(0, -0.01, -0.2);
+  floor.position.set(0, -0.02, -0.2);
   group.add(floor);
-
-  // Ambient soft tint strip right on the fighting line
-  const accentColor = id === 'tram' ? 0x38bdf8 : id === 'overpass' ? 0xf472b6 : 0xf5c542;
-  const line = new THREE.Mesh(
-    new THREE.PlaneGeometry(24, 0.08),
-    new THREE.MeshBasicMaterial({
-      color: accentColor,
-      transparent: true,
-      opacity: 0.26,
-      depthWrite: false,
-    })
-  );
-  line.rotation.x = -Math.PI / 2;
-  line.position.set(0, 0.01, 0.65);
-  group.add(line);
 
   // ---- ATMOSPHERIC WEATHER PER LOCATION ----
   if (id === 'overpass') {
-    // Heavy slanted rain streaks
     const count = 240;
     const positions = new Float32Array(count * 3);
     const speeds = new Float32Array(count);
     for (let i = 0; i < count; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * 28;
+      positions[i * 3] = (Math.random() - 0.5) * 30;
       positions[i * 3 + 1] = Math.random() * 14;
       positions[i * 3 + 2] = (Math.random() - 0.5) * 6 + 0.5;
       speeds[i] = 14 + Math.random() * 10;
@@ -75,7 +68,7 @@ export function buildArena(id: ArenaId): ArenaBuild {
       color: 0xbce3ff,
       size: 0.14,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.62,
       depthWrite: false,
     });
     const rain = new THREE.Points(geo, mat);
@@ -91,18 +84,17 @@ export function buildArena(id: ArenaId): ArenaBuild {
         arr[i * 3 + 1] -= speeds[i] * dt;
         if (arr[i * 3 + 1] < 0) {
           arr[i * 3 + 1] = 12 + Math.random() * 3;
-          arr[i * 3] = (Math.random() - 0.5) * 28 + 2;
+          arr[i * 3] = (Math.random() - 0.5) * 30 + 2;
         }
       }
       geo.attributes.position.needsUpdate = true;
     });
   } else if (id === 'tram') {
-    // Rising steam / industrial night mist drifting across the tracks
     const count = 90;
     const positions = new Float32Array(count * 3);
     const speeds = new Float32Array(count);
     for (let i = 0; i < count; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * 26;
+      positions[i * 3] = (Math.random() - 0.5) * 28;
       positions[i * 3 + 1] = Math.random() * 7;
       positions[i * 3 + 2] = (Math.random() - 0.5) * 4 - 0.5;
       speeds[i] = 0.7 + Math.random() * 0.9;
@@ -111,9 +103,9 @@ export function buildArena(id: ArenaId): ArenaBuild {
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     const mat = new THREE.PointsMaterial({
       color: 0xdbeafe,
-      size: 0.42,
+      size: 0.4,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.2,
       depthWrite: false,
     });
     const mist = new THREE.Points(geo, mat);
@@ -129,18 +121,17 @@ export function buildArena(id: ArenaId): ArenaBuild {
         arr[i * 3 + 1] += speeds[i] * dt;
         if (arr[i * 3 + 1] > 7.5 || arr[i * 3] > 14) {
           arr[i * 3 + 1] = 0.1 + Math.random() * 1.2;
-          arr[i * 3] = (Math.random() - 0.5) * 26;
+          arr[i * 3] = (Math.random() - 0.5) * 28;
         }
       }
       geo.attributes.position.needsUpdate = true;
     });
   } else {
-    // Light courtyard drizzle & warm streetlamp dust
     const count = 130;
     const positions = new Float32Array(count * 3);
     const speeds = new Float32Array(count);
     for (let i = 0; i < count; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * 26;
+      positions[i * 3] = (Math.random() - 0.5) * 28;
       positions[i * 3 + 1] = Math.random() * 12;
       positions[i * 3 + 2] = (Math.random() - 0.5) * 5 + 0.3;
       speeds[i] = 5.5 + Math.random() * 4.5;
@@ -151,7 +142,7 @@ export function buildArena(id: ArenaId): ArenaBuild {
       color: 0xe2e8f0,
       size: 0.1,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.42,
       depthWrite: false,
     });
     const drizzle = new THREE.Points(geo, mat);
@@ -167,7 +158,7 @@ export function buildArena(id: ArenaId): ArenaBuild {
         arr[i * 3 + 1] -= speeds[i] * dt;
         if (arr[i * 3 + 1] < 0) {
           arr[i * 3 + 1] = 11 + Math.random() * 2;
-          arr[i * 3] = (Math.random() - 0.5) * 26;
+          arr[i * 3] = (Math.random() - 0.5) * 28;
         }
       }
       geo.attributes.position.needsUpdate = true;
@@ -177,9 +168,9 @@ export function buildArena(id: ArenaId): ArenaBuild {
   return {
     group,
     update: (t) => animated.forEach((fn) => fn(t)),
-    bgColor: 0x0b1018,
-    fogColor: 0x0b1018,
-    fogNear: 28,
-    fogFar: 60,
+    bgColor: cfg.bgHex,
+    fogColor: cfg.bgHex,
+    fogNear: 30,
+    fogFar: 65,
   };
 }

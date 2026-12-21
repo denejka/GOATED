@@ -209,8 +209,8 @@ export class GameEngine {
     this.renderer.toneMappingExposure = 1.08;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 100);
-    this.camera.position.set(0, 3.1, 12.2);
+    this.camera = new THREE.PerspectiveCamera(52, 16 / 9, 0.1, 100);
+    this.camera.position.set(0, 3.3, 10.6);
 
     this.bindEvents();
     this.resize();
@@ -602,10 +602,10 @@ export class GameEngine {
       this.updateOverlays();
     } else {
       // Gentle idle camera sway on title / character select screen (kept squarely inside stage bounds)
-      this.camera.position.x = Math.sin(this.globalTime * 0.22) * 0.9;
-      this.camera.position.y = 3.1;
-      this.camera.position.z = 11.4;
-      this.camera.lookAt(0, 2.2, -1.5);
+      this.camera.position.x = Math.sin(this.globalTime * 0.22) * 0.75;
+      this.camera.position.y = 3.8;
+      this.camera.position.z = 10.4;
+      this.camera.lookAt(0, 3.1, -3.2);
     }
 
     this.renderer.render(this.scene, this.camera);
@@ -1310,11 +1310,12 @@ export class GameEngine {
   private updateCamera(dt: number): void {
     if (!this.p1 || !this.p2) return;
     const midX = (this.p1.x + this.p2.x) * 0.5;
+    const clampedMidX = Math.max(-3.6, Math.min(3.6, midX));
     const dist = Math.abs(this.p1.x - this.p2.x);
-    const targetZ = Math.min(14.5, Math.max(8.8, 7.6 + dist * 0.62));
-    const targetY = 2.65 + Math.max(this.p1.y, this.p2.y) * 0.25;
+    const targetZ = Math.min(12.0, Math.max(9.6, 9.0 + dist * 0.34));
+    const targetY = 3.0 + Math.max(this.p1.y, this.p2.y) * 0.2;
 
-    this.camera.position.x += (midX - this.camera.position.x) * Math.min(1, dt * 6);
+    this.camera.position.x += (clampedMidX - this.camera.position.x) * Math.min(1, dt * 6);
     this.camera.position.y += (targetY - this.camera.position.y) * Math.min(1, dt * 5);
     this.camera.position.z += (targetZ - this.camera.position.z) * Math.min(1, dt * 5);
 
@@ -1325,7 +1326,7 @@ export class GameEngine {
       sx = (Math.random() - 0.5) * this.shakeIntensity;
       sy = (Math.random() - 0.5) * this.shakeIntensity;
     }
-    this.camera.lookAt(midX + sx, 1.6 + sy, 0);
+    this.camera.lookAt(clampedMidX + sx, 2.15 + sy, 0);
   }
 
   private updateOverlays(): void {
