@@ -173,6 +173,9 @@ export function createFighterRig(spec: FighterSpec, isMirrorP2 = false): Fighter
   tex.needsUpdate = true;
   tex.repeat.set(1 / ATLAS_COLS, 1 / ATLAS_ROWS);
 
+  // Dedicated neutral jump texture (so normal jumps never look like flying kicks!)
+  const jumpTex = getAtlasTexture(`./sprites/${spec.id}_jump.png`);
+
   const spriteHeight = 3.72 * spec.scaleY;
   const spriteWidth = 3.72 * spec.scaleX;
 
@@ -215,7 +218,18 @@ export function createFighterRig(spec: FighterSpec, isMirrorP2 = false): Fighter
     specialActive: boolean
   ) => {
     const pose = selectFrame(state, stateTime, attackKind, ap);
-    setAtlasFrame(pose.frame);
+    if (state === 'jump') {
+      if (mat.map !== jumpTex) {
+        mat.map = jumpTex;
+        mat.needsUpdate = true;
+      }
+    } else {
+      if (mat.map !== tex) {
+        mat.map = tex;
+        mat.needsUpdate = true;
+      }
+      setAtlasFrame(pose.frame);
+    }
 
     spriteMesh.scale.set(facing * pose.squashX, pose.squashY, 1);
     spriteMesh.rotation.z = facing * pose.rotZ;
