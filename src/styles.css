@@ -838,6 +838,103 @@ body,
   gap: 10px;
 }
 
+.roster-tile.locked {
+  opacity: 0.42;
+  cursor: not-allowed;
+  filter: grayscale(0.65);
+}
+
+.roster-tile.locked:hover {
+  transform: none;
+  border-color: var(--line);
+}
+
+.ready-badge {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  font-family: 'Russo One', sans-serif;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  padding: 3px 8px;
+  background: var(--brass);
+  color: #0b0b0e;
+}
+
+.fighter-panel.p2 .ready-badge {
+  left: auto;
+  right: 8px;
+  background: var(--crimson);
+  color: #fff;
+}
+
+.cta-btn.ready-on {
+  background: #1f7a4c;
+  border-color: #34d399;
+}
+
+.settings-card {
+  width: min(640px, 100%);
+  max-height: 88vh;
+  overflow-y: auto;
+}
+
+.vol-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.vol-slider {
+  flex: 1;
+  accent-color: var(--brass);
+  cursor: pointer;
+}
+
+.binds-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.bind-col-title {
+  font-family: 'Russo One', sans-serif;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  color: var(--brass);
+  margin-bottom: 8px;
+}
+
+.bind-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 11px;
+  color: #c7cad3;
+}
+
+.bind-btn {
+  min-width: 78px;
+  padding: 4px 8px;
+  background: #08080a;
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.bind-btn.listening {
+  border-color: var(--brass);
+  color: var(--brass);
+  background: rgba(217, 178, 95, 0.14);
+}
+
 .match-over-bar {
   position: fixed;
   left: 50%;

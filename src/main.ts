@@ -12,8 +12,16 @@ import {
 import { GameEngine, type HudSnapshot } from './game/engine';
 import { P2PManager, type ConnectionStatus } from './net/p2p';
 import { sfx } from './audio/sfx';
+import {
+  ACTION_LABELS,
+  formatKeyCode,
+  loadSettings,
+  resetSettings,
+  saveSettings,
+  type KeyBindings,
+} from './settings';
 
-type Screen = 'title' | 'select' | 'game';
+type Screen = 'title' | 'onlineConnect' | 'select' | 'game';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const uiRoot = document.getElementById('ui-root') as HTMLElement;
@@ -21,42 +29,139 @@ const uiRoot = document.getElementById('ui-root') as HTMLElement;
 const engine = new GameEngine(canvas);
 const net = new P2PManager();
 
+// Load saved settings (volume, mute, custom keybinds)
+let settings = loadSettings();
+sfx.setVolume(settings.volume);
+sfx.setMuted(settings.muted);
+engine.setKeyBindings(settings.p1, settings.p2);
+
 let screen: Screen = 'title';
 let mode: GameMode = 'arcade';
 let aiDiff: AiDifficulty = 'extreme';
+
 let p1Pick: FighterId = 'danya';
 let p2Pick: FighterId = 'rustam';
+let p1Ready = false;
+let p2Ready = false;
 let pickCursor: 'p1' | 'p2' = 'p1';
+
 let arenaPick: ArenaId = 'tram';
 let randomArenaMode = true;
-let onlineModalOpen = false;
+
 let onlineStatus: ConnectionStatus = 'idle';
 let onlineInfo = '';
 let joinCodeInput = '';
 let latestHud: HudSnapshot | null = null;
 
+// Settings modal & key rebind state
+let settingsOpen = false;
+let rebinding: { player: 'p1' | 'p2'; action: keyof KeyBindings } | null = null;
+
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (!rebinding) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.code !== 'Escape') {
+      settings[rebinding.player][rebinding.action] = e.code;
+      saveSettings(settings);
+      engine.setKeyBindings(settings.p1, settings.p2);
+    }
+    rebinding = null;
+    renderUI();
+  },
+  true
+);
+
+function p1HintText(): string {
+  const b = settings.p1;
+  return `${formatKeyCode(b.left)}/${formatKeyCode(b.right)} шаг · ${formatKeyCode(b.up)} прыжок · ${formatKeyCode(b.down)} присед · ${formatKeyCode(b.block)} блок · ${formatKeyCode(b.light)}/${formatKeyCode(b.heavy)} удары · ${formatKeyCode(b.down)}+${formatKeyCode(b.heavy)} апперкот · ${formatKeyCode(b.special)} скилл`;
+}
+
+function maybeStartOnlineMatch(): void {
+  if (mode !== 'online' || !net.isHost) return;
+  if (!p1Ready || !p2Ready) return;
+  if (p1Pick === p2Pick) return;
+  const chosenArena = randomArenaMode ? randomArenaId() : arenaPick;
+  arenaPick = chosenArena;
+  net.send({ type: 'start', p1: p1Pick, p2: p2Pick, arena: chosenArena });
+  startBattle(true, chosenArena);
+}
+
+function ensureDistinct(target: FighterId, other: FighterId): FighterId {
+  if (target !== other) return target;
+  return FIGHTERS.find((f) => f.id !== other)!.id;
+}
+
 net.onStatus = (status, info) => {
   onlineStatus = status;
   onlineInfo = info ?? '';
-  if (status === 'connected' && !net.isHost) {
-    net.send({ type: 'ready', fighterId: p1Pick, arenaId: arenaPick });
+
+  if (status === 'connected' && mode === 'online' && screen === 'onlineConnect') {
+    // Both players jump straight into the shared Character Select lobby!
+    p1Ready = false;
+    p2Ready = false;
+    if (net.isHost) {
+      p2Pick = ensureDistinct(p2Pick, p1Pick);
+      net.send({ type: 'pick', fighterId: p1Pick });
+      net.send({ type: 'arena', arenaId: randomArenaMode ? 'random' : arenaPick });
+    } else {
+      // Guest defaults to a distinct fighter and announces it
+      p2Pick = ensureDistinct(p2Pick, p1Pick);
+      net.send({ type: 'pick', fighterId: p2Pick });
+    }
+    screen = 'select';
+  } else if (status === 'idle' && mode === 'online' && (screen === 'select' || screen === 'game')) {
+    engine.stopMatch();
+    screen = 'onlineConnect';
   }
+
   renderUI();
 };
 
 net.onMessage = (msg) => {
-  if (msg.type === 'ready' && net.isHost) {
-    p2Pick = msg.fighterId;
-    const chosenArena = randomArenaMode ? randomArenaId() : arenaPick;
-    arenaPick = chosenArena;
-    net.send({ type: 'start', p1: p1Pick, p2: p2Pick, arena: chosenArena });
-    onlineModalOpen = false;
-    startBattle(true, chosenArena);
+  if (msg.type === 'pick') {
+    if (net.isHost) {
+      if (msg.fighterId !== p1Pick) {
+        p2Pick = msg.fighterId;
+        p2Ready = false;
+      }
+    } else {
+      if (msg.fighterId !== p2Pick) {
+        p1Pick = msg.fighterId;
+        p1Ready = false;
+      } else {
+        // Resolve simultaneous pick collision deterministically (host wins)
+        p1Pick = msg.fighterId;
+        p2Pick = ensureDistinct(p2Pick, p1Pick);
+        p2Ready = false;
+        net.send({ type: 'pick', fighterId: p2Pick });
+      }
+    }
+    renderUI();
+  } else if (msg.type === 'readyToggle') {
+    if (net.isHost) {
+      p2Ready = msg.ready;
+      renderUI();
+      maybeStartOnlineMatch();
+    } else {
+      p1Ready = msg.ready;
+      renderUI();
+    }
+  } else if (msg.type === 'arena' && !net.isHost) {
+    if (msg.arenaId === 'random') {
+      randomArenaMode = true;
+    } else {
+      randomArenaMode = false;
+      arenaPick = msg.arenaId;
+      engine.showBackdrop(arenaPick);
+    }
+    renderUI();
   } else if (msg.type === 'start' && !net.isHost) {
     p1Pick = msg.p1;
     p2Pick = msg.p2;
     arenaPick = msg.arena;
-    onlineModalOpen = false;
     startBattle(false, msg.arena);
   } else if (msg.type === 'input' && net.isHost) {
     engine.setRemoteInput(msg.input);
@@ -69,6 +174,8 @@ net.onMessage = (msg) => {
       net.send({ type: 'start', p1: p1Pick, p2: p2Pick, arena: chosenArena });
       startBattle(true, chosenArena);
     }
+  } else if (msg.type === 'toLobby') {
+    returnToLobby(false);
   }
 };
 
@@ -95,6 +202,8 @@ engine.onHudUpdate = (snap) => {
 function startBattle(isHost = true, forcedArena?: ArenaId): void {
   screen = 'game';
   latestHud = null;
+  p1Ready = false;
+  p2Ready = false;
   if (forcedArena) {
     arenaPick = forcedArena;
   } else if (isHost && randomArenaMode) {
@@ -105,21 +214,41 @@ function startBattle(isHost = true, forcedArena?: ArenaId): void {
   renderUI();
 }
 
+function returnToLobby(broadcast = true): void {
+  engine.stopMatch();
+  p1Ready = false;
+  p2Ready = false;
+  screen = 'select';
+  engine.showBackdrop(arenaPick);
+  if (mode === 'online' && broadcast) {
+    net.send({ type: 'toLobby' });
+  }
+  renderUI();
+}
+
 function goHome(): void {
   engine.stopMatch();
   net.disconnect();
+  p1Ready = false;
+  p2Ready = false;
   screen = 'title';
-  onlineModalOpen = false;
   engine.showBackdrop(arenaPick);
   renderUI();
 }
 
-function openSelect(nextMode: GameMode): void {
+function openMode(nextMode: GameMode): void {
   sfx.unlock();
   sfx.playAnnouncer('select');
   mode = nextMode;
   pickCursor = 'p1';
-  screen = 'select';
+  p1Ready = false;
+  p2Ready = false;
+  if (nextMode === 'online') {
+    screen = 'onlineConnect';
+  } else {
+    p2Pick = ensureDistinct(p2Pick, p1Pick);
+    screen = 'select';
+  }
   renderUI();
 }
 
@@ -133,14 +262,16 @@ function segmentedStat(label: string, value: number): string {
   `;
 }
 
-function renderFighterPanel(side: 'p1' | 'p2', id: FighterId): string {
+function renderFighterPanel(side: 'p1' | 'p2', id: FighterId, isReady: boolean): string {
   const f = getFighter(id);
   const label = side === 'p1' ? 'P1' : 'P2';
+  const showReady = mode === 'online' && isReady;
   return `
     <div class="fighter-panel ${side} interactive">
       <div class="panel-portrait-wrap">
         <img src="${f.portrait}" alt="${f.name}" />
         <span class="side-stamp">${label}</span>
+        ${showReady ? '<span class="ready-badge">ГОТОВ</span>' : ''}
       </div>
       <div>
         <div class="panel-name">${f.name}</div>
@@ -161,20 +292,119 @@ function renderFighterPanel(side: 'p1' | 'p2', id: FighterId): string {
   `;
 }
 
+function renderSettingsModal(): string {
+  if (!settingsOpen) return '';
+  const pct = Math.round(settings.volume * 100);
+  const renderCol = (player: 'p1' | 'p2', title: string) => `
+    <div>
+      <div class="bind-col-title">${title}</div>
+      ${ACTION_LABELS.map(({ key, label }) => {
+        const isListening = rebinding?.player === player && rebinding?.action === key;
+        return `
+          <div class="bind-row">
+            <span>${label}</span>
+            <button class="bind-btn ${isListening ? 'listening' : ''}" data-bind-player="${player}" data-bind-action="${key}">
+              ${isListening ? 'Нажмите...' : formatKeyCode(settings[player][key])}
+            </button>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+
+  return `
+    <div class="modal-backdrop" id="settings-backdrop">
+      <div class="modal-card settings-card" onclick="event.stopPropagation()">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div class="select-title">Настройки</div>
+          <button class="ghost-btn" id="close-settings-btn">Закрыть</button>
+        </div>
+
+        <div class="vol-row">
+          <span style="font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:#a7a9b4;width:92px">Громкость</span>
+          <input class="vol-slider" type="range" min="0" max="100" value="${pct}" id="vol-slider" />
+          <span style="width:40px;text-align:right;font-weight:700" id="vol-val">${pct}%</span>
+          <button class="ghost-btn" id="modal-mute-btn">${settings.muted ? 'Выкл' : 'Вкл'}</button>
+        </div>
+
+        <div class="binds-grid">
+          ${renderCol('p1', 'Игрок 1')}
+          ${renderCol('p2', 'Игрок 2 (локально)')}
+        </div>
+
+        <div style="display:flex;justify-content:space-between;margin-top:6px">
+          <button class="ghost-btn" id="reset-binds-btn">Сбросить по умолчанию</button>
+          <button class="cta-btn" id="save-settings-btn" style="padding:9px 22px;font-size:12px">Готово</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function bindSettingsModal(): void {
+  if (!settingsOpen) return;
+  const close = () => {
+    settingsOpen = false;
+    rebinding = null;
+    renderUI();
+  };
+  document.getElementById('settings-backdrop')?.addEventListener('click', close);
+  document.getElementById('close-settings-btn')?.addEventListener('click', close);
+  document.getElementById('save-settings-btn')?.addEventListener('click', close);
+
+  const slider = document.getElementById('vol-slider') as HTMLInputElement | null;
+  if (slider) {
+    slider.oninput = () => {
+      const v = Number(slider.value) / 100;
+      settings.volume = v;
+      sfx.setVolume(v);
+      saveSettings(settings);
+      const val = document.getElementById('vol-val');
+      if (val) val.textContent = `${slider.value}%`;
+    };
+  }
+
+  document.getElementById('modal-mute-btn')?.addEventListener('click', () => {
+    settings.muted = !settings.muted;
+    sfx.setMuted(settings.muted);
+    saveSettings(settings);
+    renderUI();
+  });
+
+  document.getElementById('reset-binds-btn')?.addEventListener('click', () => {
+    settings = resetSettings();
+    sfx.setVolume(settings.volume);
+    sfx.setMuted(settings.muted);
+    engine.setKeyBindings(settings.p1, settings.p2);
+    rebinding = null;
+    renderUI();
+  });
+
+  uiRoot.querySelectorAll<HTMLButtonElement>('[data-bind-action]').forEach((btn) => {
+    btn.onclick = () => {
+      rebinding = {
+        player: btn.dataset.bindPlayer as 'p1' | 'p2',
+        action: btn.dataset.bindAction as keyof KeyBindings,
+      };
+      renderUI();
+    };
+  });
+}
+
 function statusText(status: ConnectionStatus, info: string): string {
   switch (status) {
     case 'creating':
-      return info ? `Подключение: ${info}` : 'Создание комнаты...';
+      return info ? `Создание комнаты ${info}...` : 'Создание комнаты...';
     case 'waiting':
       return `Комната ${info} готова. Ожидание соперника.`;
     case 'connecting':
       return `Подключение к комнате ${info}...`;
     case 'connected':
-      return 'Соперник подключён. Запуск матча...';
+      return 'Подключено.';
     case 'error':
       return info || 'Ошибка соединения';
     default:
-      return info || 'Готово к подключению';
+      return info || 'Создайте комнату или введите код друга.';
   }
 }
 
@@ -191,22 +421,70 @@ function renderUI(): void {
           <button class="menu-item" data-mode="versus"><span><span class="idx">02</span>2 игрока локально</span><span>→</span></button>
           <button class="menu-item" data-mode="online"><span><span class="idx">03</span>Онлайн</span><span>→</span></button>
           <button class="menu-item" data-mode="training"><span><span class="idx">04</span>Тренировка</span><span>→</span></button>
+          <button class="menu-item" id="open-settings-btn"><span><span class="idx">05</span>Настройки</span><span>→</span></button>
         </nav>
-        <div class="title-footer">
-          <button class="ghost-btn" id="mute-btn">${sfx.isMuted() ? 'Звук: Выкл' : 'Звук: Вкл'}</button>
-        </div>
       </div>
+      ${renderSettingsModal()}
     `;
     uiRoot.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
-      btn.onclick = () => openSelect(btn.dataset.mode as GameMode);
+      btn.onclick = () => openMode(btn.dataset.mode as GameMode);
     });
-    const muteBtn = document.getElementById('mute-btn');
-    if (muteBtn) {
-      muteBtn.onclick = () => {
-        sfx.setMuted(!sfx.isMuted());
-        renderUI();
+    document.getElementById('open-settings-btn')!.onclick = () => {
+      sfx.unlock();
+      settingsOpen = true;
+      renderUI();
+    };
+    bindSettingsModal();
+    return;
+  }
+
+  if (screen === 'onlineConnect') {
+    uiRoot.innerHTML = `
+      <div class="select-screen screen-scrim" style="justify-content:center;align-items:center">
+        <div class="modal-card interactive" style="max-width:460px">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div class="select-title">Онлайн · Комната</div>
+            <button class="ghost-btn" id="back-btn">← Меню</button>
+          </div>
+          ${
+            net.roomCode && net.isHost
+              ? `
+                <div style="display:flex;gap:8px;align-items:stretch">
+                  <div class="room-code-box" style="flex:1">${net.roomCode}</div>
+                  <button class="ghost-btn" id="copy-code-btn" style="padding:0 16px">Копировать</button>
+                </div>
+              `
+              : ''
+          }
+          <button class="cta-btn" id="create-room-btn" style="width:100%">Создать комнату</button>
+          <div style="display:flex;gap:8px">
+            <input class="room-input" id="join-code" placeholder="КОД" maxlength="6" value="${joinCodeInput}" style="flex:1" />
+            <button class="ghost-btn" id="join-room-btn" style="padding:0 22px">Войти</button>
+          </div>
+          <div style="font-size:11px;color:${onlineStatus === 'error' ? '#f48b97' : '#d9b25f'};text-align:center;line-height:1.4">
+            ${statusText(onlineStatus, onlineInfo)}
+          </div>
+        </div>
+      </div>
+      ${renderSettingsModal()}
+    `;
+
+    document.getElementById('back-btn')!.onclick = goHome;
+    document.getElementById('create-room-btn')!.onclick = () => net.createRoom();
+    const copyBtn = document.getElementById('copy-code-btn');
+    if (copyBtn) {
+      copyBtn.onclick = () => {
+        navigator.clipboard?.writeText(net.roomCode).catch(() => {});
+        copyBtn.textContent = 'Скопировано';
+        setTimeout(() => { copyBtn.textContent = 'Копировать'; }, 1200);
       };
     }
+    const joinInput = document.getElementById('join-code') as HTMLInputElement;
+    joinInput.oninput = () => {
+      joinCodeInput = joinInput.value.toUpperCase();
+    };
+    document.getElementById('join-room-btn')!.onclick = () => net.joinRoom(joinCodeInput);
+    bindSettingsModal();
     return;
   }
 
@@ -217,37 +495,47 @@ function renderUI(): void {
         : mode === 'versus'
           ? 'Локальный бой'
           : mode === 'online'
-            ? 'Онлайн'
+            ? `Лобби ${net.roomCode}`
             : 'Тренировка';
+
+    const myReady = mode === 'online' ? (net.isHost ? p1Ready : p2Ready) : false;
+    const foeReady = mode === 'online' ? (net.isHost ? p2Ready : p1Ready) : false;
 
     uiRoot.innerHTML = `
       <div class="select-screen screen-scrim">
         <header class="select-header">
-          <button class="ghost-btn" id="back-btn">← Меню</button>
+          <button class="ghost-btn" id="back-btn">← Выйти</button>
           <div class="select-title">Выбор бойца <span>· ${modeLabel}</span></div>
-          <div style="min-width:96px;display:flex;justify-content:flex-end">
+          <div style="display:flex;gap:8px">
             ${
               mode === 'versus'
                 ? `<button class="ghost-btn" id="toggle-cursor">Выбирает: ${pickCursor.toUpperCase()}</button>`
                 : ''
             }
+            <button class="ghost-btn" id="open-settings-btn">Настройки</button>
           </div>
         </header>
 
         <div class="select-body">
-          ${renderFighterPanel('p1', p1Pick)}
+          ${renderFighterPanel('p1', p1Pick, p1Ready)}
 
           <div class="roster-center interactive">
             <div class="roster-grid">
               ${FIGHTERS.map((f) => {
                 const isP1 = p1Pick === f.id;
                 const isP2 = p2Pick === f.id;
+                const lockedForMe =
+                  mode === 'online'
+                    ? (net.isHost ? isP2 : isP1)
+                    : mode === 'versus'
+                      ? (pickCursor === 'p1' ? isP2 : isP1)
+                      : false;
                 return `
-                  <div class="roster-tile ${isP1 ? 'sel-p1' : ''} ${isP2 ? 'sel-p2' : ''}" data-pick="${f.id}">
+                  <div class="roster-tile ${isP1 ? 'sel-p1' : ''} ${isP2 ? 'sel-p2' : ''} ${lockedForMe ? 'locked' : ''}" data-pick="${f.id}">
                     <img src="${f.portrait}" alt="${f.name}" />
                     ${isP1 ? '<span class="tile-tag p1">P1</span>' : ''}
                     ${isP2 ? '<span class="tile-tag p2">P2</span>' : ''}
-                    <div class="tile-name">${f.name}</div>
+                    <div class="tile-name">${lockedForMe ? 'ЗАНЯТ' : f.name}</div>
                   </div>
                 `;
               }).join('')}
@@ -274,57 +562,31 @@ function renderUI(): void {
             }
           </div>
 
-          ${renderFighterPanel('p2', p2Pick)}
+          ${renderFighterPanel('p2', p2Pick, p2Ready)}
         </div>
 
         <footer class="select-footer">
-          <div class="controls-hint">
-            <b>P1:</b> A/D шаг · W прыжок · S присед · Shift блок (в тайминг = идеальный) · J/K удары · S+K апперкот · L скилл
-            ${mode === 'versus' ? ' &nbsp;|&nbsp; <b>P2:</b> ←/→ · ↑/↓ · / блок · U/I/O' : ''}
-          </div>
+          <div class="controls-hint">${p1HintText()}</div>
           ${
             mode === 'online'
-              ? `<button class="cta-btn" id="online-lobby-btn">Комната P2P</button>`
+              ? `
+                <div style="display:flex;align-items:center;gap:12px">
+                  <span style="font-size:11px;color:#a7a9b4">${foeReady ? 'Соперник готов' : 'Соперник выбирает...'}</span>
+                  <button class="cta-btn ${myReady ? 'ready-on' : ''}" id="ready-btn">${myReady ? 'Отменить готовность' : 'Готов'}</button>
+                </div>
+              `
               : `<button class="cta-btn" id="fight-btn">В бой</button>`
           }
         </footer>
       </div>
-
-      ${
-        onlineModalOpen
-          ? `
-            <div class="modal-backdrop" id="close-online">
-              <div class="modal-card" onclick="event.stopPropagation()">
-                <div style="display:flex;justify-content:space-between;align-items:center">
-                  <div class="select-title">Комната P2P</div>
-                  <button class="ghost-btn" id="close-online-btn">Закрыть</button>
-                </div>
-                ${
-                  net.roomCode && net.isHost
-                    ? `
-                      <div style="display:flex;gap:8px;align-items:stretch">
-                        <div class="room-code-box" style="flex:1">${net.roomCode}</div>
-                        <button class="ghost-btn" id="copy-code-btn" style="padding:0 16px">Копировать</button>
-                      </div>
-                    `
-                    : ''
-                }
-                <button class="cta-btn" id="create-room-btn" style="width:100%">Создать комнату</button>
-                <div style="display:flex;gap:8px">
-                  <input class="room-input" id="join-code" placeholder="КОД" maxlength="6" value="${joinCodeInput}" style="flex:1" />
-                  <button class="ghost-btn" id="join-room-btn" style="padding:0 22px">Войти</button>
-                </div>
-                <div style="font-size:11px;color:${onlineStatus === 'error' ? '#f48b97' : '#d9b25f'};text-align:center;line-height:1.4">
-                  ${statusText(onlineStatus, onlineInfo)}
-                </div>
-              </div>
-            </div>
-          `
-          : ''
-      }
+      ${renderSettingsModal()}
     `;
 
     document.getElementById('back-btn')!.onclick = goHome;
+    document.getElementById('open-settings-btn')!.onclick = () => {
+      settingsOpen = true;
+      renderUI();
+    };
     const toggleCursorBtn = document.getElementById('toggle-cursor');
     if (toggleCursorBtn) {
       toggleCursorBtn.onclick = () => {
@@ -336,22 +598,42 @@ function renderUI(): void {
     uiRoot.querySelectorAll<HTMLElement>('[data-pick]').forEach((el) => {
       el.onclick = () => {
         const fid = el.dataset.pick as FighterId;
-        sfx.playAnnouncer('select');
-        if (mode === 'versus' && pickCursor === 'p2') {
-          p2Pick = fid;
-        } else if (mode === 'arcade' || mode === 'training') {
-          p1Pick = fid;
-          if (p2Pick === fid) {
-            p2Pick = FIGHTERS.find((x) => x.id !== fid)!.id;
+        if (mode === 'online') {
+          if (net.isHost) {
+            if (fid === p2Pick) return; // locked!
+            p1Pick = fid;
+            p1Ready = false;
+            net.send({ type: 'pick', fighterId: fid });
+            net.send({ type: 'readyToggle', ready: false });
+          } else {
+            if (fid === p1Pick) return; // locked!
+            p2Pick = fid;
+            p2Ready = false;
+            net.send({ type: 'pick', fighterId: fid });
+            net.send({ type: 'readyToggle', ready: false });
+          }
+        } else if (mode === 'versus') {
+          if (pickCursor === 'p1') {
+            if (fid === p2Pick) return;
+            p1Pick = fid;
+          } else {
+            if (fid === p1Pick) return;
+            p2Pick = fid;
           }
         } else {
+          // Arcade / Training — ensure rival is always a different fighter
           p1Pick = fid;
+          p2Pick = ensureDistinct(p2Pick, p1Pick);
         }
+        sfx.playAnnouncer('select');
         renderUI();
       };
       el.oncontextmenu = (e) => {
         e.preventDefault();
-        p2Pick = el.dataset.pick as FighterId;
+        if (mode === 'online') return;
+        const fid = el.dataset.pick as FighterId;
+        if (fid === p1Pick) return;
+        p2Pick = fid;
         sfx.playAnnouncer('select');
         renderUI();
       };
@@ -359,6 +641,7 @@ function renderUI(): void {
 
     uiRoot.querySelectorAll<HTMLButtonElement>('[data-arena]').forEach((btn) => {
       btn.onclick = () => {
+        if (mode === 'online' && !net.isHost) return;
         const val = btn.dataset.arena!;
         if (val === 'random') {
           randomArenaMode = true;
@@ -366,6 +649,9 @@ function renderUI(): void {
         } else {
           randomArenaMode = false;
           arenaPick = val as ArenaId;
+        }
+        if (mode === 'online' && net.isHost) {
+          net.send({ type: 'arena', arenaId: val === 'random' ? 'random' : arenaPick });
         }
         engine.showBackdrop(arenaPick);
         sfx.playAnnouncer('select');
@@ -384,41 +670,24 @@ function renderUI(): void {
     const fightBtn = document.getElementById('fight-btn');
     if (fightBtn) fightBtn.onclick = () => startBattle(true);
 
-    const onlineBtn = document.getElementById('online-lobby-btn');
-    if (onlineBtn) {
-      onlineBtn.onclick = () => {
-        onlineModalOpen = true;
-        renderUI();
+    const readyBtn = document.getElementById('ready-btn');
+    if (readyBtn) {
+      readyBtn.onclick = () => {
+        sfx.playAnnouncer('select');
+        if (net.isHost) {
+          p1Ready = !p1Ready;
+          net.send({ type: 'readyToggle', ready: p1Ready });
+          renderUI();
+          maybeStartOnlineMatch();
+        } else {
+          p2Ready = !p2Ready;
+          net.send({ type: 'readyToggle', ready: p2Ready });
+          renderUI();
+        }
       };
     }
 
-    const closeOnline = document.getElementById('close-online');
-    if (closeOnline) closeOnline.onclick = () => { onlineModalOpen = false; renderUI(); };
-    const closeOnlineBtn = document.getElementById('close-online-btn');
-    if (closeOnlineBtn) closeOnlineBtn.onclick = () => { onlineModalOpen = false; renderUI(); };
-
-    const createBtn = document.getElementById('create-room-btn');
-    if (createBtn) createBtn.onclick = () => net.createRoom();
-
-    const copyBtn = document.getElementById('copy-code-btn');
-    if (copyBtn) {
-      copyBtn.onclick = () => {
-        navigator.clipboard?.writeText(net.roomCode).catch(() => {});
-        copyBtn.textContent = 'Скопировано';
-        setTimeout(() => { copyBtn.textContent = 'Копировать'; }, 1200);
-      };
-    }
-
-    const joinInput = document.getElementById('join-code') as HTMLInputElement | null;
-    if (joinInput) {
-      joinInput.oninput = () => {
-        joinCodeInput = joinInput.value.toUpperCase();
-      };
-    }
-    const joinBtn = document.getElementById('join-room-btn');
-    if (joinBtn) {
-      joinBtn.onclick = () => net.joinRoom(joinCodeInput);
-    }
+    bindSettingsModal();
     return;
   }
 
@@ -466,34 +735,42 @@ function renderUI(): void {
 
       <div class="match-over-bar" id="match-over-bar" style="display:none">
         <button class="cta-btn" id="rematch-btn">Реванш</button>
-        <button class="ghost-btn" id="select-return-btn" style="padding:13px 24px">К выбору</button>
+        <button class="ghost-btn" id="lobby-return-btn" style="padding:13px 24px">В лобби</button>
       </div>
 
       <div class="hud-bottom">
-        <div class="controls-hint">A/D · W прыжок · S присед · Shift блок · J/K удары · S+K апперкот · L скилл</div>
+        <div class="controls-hint">${p1HintText()}</div>
         <div style="display:flex;gap:8px">
-          <button class="ghost-btn" id="hud-mute">${sfx.isMuted() ? 'Звук выкл' : 'Звук вкл'}</button>
-          <button class="ghost-btn" id="hud-exit">Выход</button>
+          <button class="ghost-btn" id="hud-settings">Настройки</button>
+          <button class="ghost-btn" id="hud-exit">В лобби</button>
         </div>
       </div>
     </div>
+    ${renderSettingsModal()}
   `;
 
-  document.getElementById('hud-mute')!.onclick = () => {
-    sfx.setMuted(!sfx.isMuted());
-    document.getElementById('hud-mute')!.textContent = sfx.isMuted() ? 'Звук выкл' : 'Звук вкл';
+  document.getElementById('hud-settings')!.onclick = () => {
+    settingsOpen = true;
+    renderUI();
   };
-  document.getElementById('hud-exit')!.onclick = () => openSelect(mode);
-  document.getElementById('select-return-btn')!.onclick = () => openSelect(mode);
+  document.getElementById('hud-exit')!.onclick = () => returnToLobby(true);
+  document.getElementById('lobby-return-btn')!.onclick = () => returnToLobby(true);
   document.getElementById('rematch-btn')!.onclick = () => {
     if (mode === 'online') {
-      net.send({ type: 'rematch' });
-      startBattle(net.isHost);
+      if (net.isHost) {
+        const chosenArena = randomArenaMode ? randomArenaId() : arenaPick;
+        arenaPick = chosenArena;
+        net.send({ type: 'start', p1: p1Pick, p2: p2Pick, arena: chosenArena });
+        startBattle(true, chosenArena);
+      } else {
+        net.send({ type: 'rematch' });
+      }
     } else {
       startBattle(true);
     }
   };
 
+  bindSettingsModal();
   if (latestHud) updateHudDom(latestHud);
 }
 

@@ -1,6 +1,8 @@
-// Procedural Web Audio API sound effects — no external audio files needed.
+// Procedural Web Audio API sound effects with master GainNode volume control.
 class SoundEngine {
   private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private volume = 0.75;
   private muted = false;
 
   public unlock(): void {
@@ -8,6 +10,9 @@ class SoundEngine {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.value = this.muted ? 0 : this.volume;
+        this.masterGain.connect(this.ctx.destination);
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
@@ -15,18 +20,33 @@ class SoundEngine {
     }
   }
 
+  public setVolume(v: number): void {
+    this.volume = Math.max(0, Math.min(1, v));
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setValueAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime);
+    }
+  }
+
+  public getVolume(): number {
+    return this.volume;
+  }
+
   public setMuted(m: boolean): void {
     this.muted = m;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setValueAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime);
+    }
   }
 
   public isMuted(): boolean {
     return this.muted;
   }
 
-  private getCtx(): AudioContext | null {
-    if (this.muted) return null;
-    if (!this.ctx) this.unlock();
-    return this.ctx;
+  private getOut(): { ctx: AudioContext; out: AudioNode } | null {
+    if (this.muted || this.volume <= 0.001) return null;
+    if (!this.ctx || !this.masterGain) this.unlock();
+    if (!this.ctx || !this.masterGain) return null;
+    return { ctx: this.ctx, out: this.masterGain };
   }
 
   private noiseBuffer(ctx: AudioContext, duration: number): AudioBuffer {
@@ -40,8 +60,9 @@ class SoundEngine {
   }
 
   public playWhoosh(heavy = false): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
+    const node = this.getOut();
+    if (!node) return;
+    const { ctx, out } = node;
     const now = ctx.currentTime;
     const dur = heavy ? 0.16 : 0.09;
     const src = ctx.createBufferSource();
@@ -60,18 +81,18 @@ class SoundEngine {
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(out);
     src.start(now);
     src.stop(now + dur + 0.02);
   }
 
   public playHit(heavy = false, combo = 1): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
+    const node = this.getOut();
+    if (!node) return;
+    const { ctx, out } = node;
     const now = ctx.currentTime;
     const pitchBoost = Math.min(1.35, 1 + (combo - 1) * 0.06);
 
-    // Low punch thump
     const osc = ctx.createOscillator();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime((heavy ? 165 : 220) * pitchBoost, now);
@@ -80,11 +101,10 @@ class SoundEngine {
     oscGain.gain.setValueAtTime(heavy ? 0.42 : 0.28, now);
     oscGain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.2 : 0.12));
     osc.connect(oscGain);
-    oscGain.connect(ctx.destination);
+    oscGain.connect(out);
     osc.start(now);
     osc.stop(now + (heavy ? 0.22 : 0.14));
 
-    // Crunch noise transient
     const noise = ctx.createBufferSource();
     noise.buffer = this.noiseBuffer(ctx, heavy ? 0.14 : 0.07);
     const filter = ctx.createBiquadFilter();
@@ -95,14 +115,15 @@ class SoundEngine {
     nGain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.14 : 0.08));
     noise.connect(filter);
     filter.connect(nGain);
-    nGain.connect(ctx.destination);
+    nGain.connect(out);
     noise.start(now);
     noise.stop(now + (heavy ? 0.16 : 0.09));
   }
 
   public playBlock(): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
+    const node = this.getOut();
+    if (!node) return;
+    const { ctx, out } = node;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     osc.type = 'square';
@@ -112,14 +133,15 @@ class SoundEngine {
     gain.gain.setValueAtTime(0.14, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(out);
     osc.start(now);
     osc.stop(now + 0.09);
   }
 
   public playSpecial(type: string): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
+    const node = this.getOut();
+    if (!node) return;
+    const { ctx, out } = node;
     const now = ctx.currentTime;
 
     if (type === 'flash' || type === 'projectile') {
@@ -131,11 +153,10 @@ class SoundEngine {
       gain.gain.setValueAtTime(0.18, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(out);
       osc.start(now);
       osc.stop(now + 0.28);
     } else if (type === 'noir') {
-      // Dramatic bass drop stop-frame
       const osc = ctx.createOscillator();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(180, now);
@@ -144,7 +165,7 @@ class SoundEngine {
       gain.gain.setValueAtTime(0.45, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(out);
       osc.start(now);
       osc.stop(now + 0.58);
     } else {
@@ -157,15 +178,16 @@ class SoundEngine {
       gain.gain.setValueAtTime(0.28, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(out);
       osc.start(now);
       osc.stop(now + 0.38);
     }
   }
 
   public playParry(): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
+    const node = this.getOut();
+    if (!node) return;
+    const { ctx, out } = node;
     const now = ctx.currentTime;
     [660, 990, 1320].forEach((freq, i) => {
       const osc = ctx.createOscillator();
@@ -175,15 +197,16 @@ class SoundEngine {
       g.gain.setValueAtTime(0.16, now + i * 0.02);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
       osc.connect(g);
-      g.connect(ctx.destination);
+      g.connect(out);
       osc.start(now + i * 0.02);
       osc.stop(now + 0.34);
     });
   }
 
   public playAnnouncer(kind: 'round' | 'fight' | 'ko' | 'select'): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
+    const node = this.getOut();
+    if (!node) return;
+    const { ctx, out } = node;
     const now = ctx.currentTime;
     if (kind === 'select') {
       const osc = ctx.createOscillator();
@@ -194,7 +217,7 @@ class SoundEngine {
       g.gain.setValueAtTime(0.08, now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
       osc.connect(g);
-      g.connect(ctx.destination);
+      g.connect(out);
       osc.start(now);
       osc.stop(now + 0.09);
       return;
@@ -213,7 +236,7 @@ class SoundEngine {
         g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.25);
         osc.connect(filter);
         filter.connect(g);
-        g.connect(ctx.destination);
+        g.connect(out);
         osc.start(now + i * 0.14);
         osc.stop(now + i * 0.14 + 0.28);
       });
@@ -221,7 +244,6 @@ class SoundEngine {
     }
 
     if (kind === 'fight') {
-      // Classic arcade brassy hit
       [293.6, 440, 587.3].forEach((f) => {
         const osc = ctx.createOscillator();
         osc.type = 'sawtooth';
@@ -235,14 +257,13 @@ class SoundEngine {
         g.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
         osc.connect(filter);
         filter.connect(g);
-        g.connect(ctx.destination);
+        g.connect(out);
         osc.start(now);
         osc.stop(now + 0.5);
       });
       return;
     }
 
-    // K.O. dramatic gong
     [130.8, 196, 155.5].forEach((f) => {
       const osc = ctx.createOscillator();
       osc.type = 'sawtooth';
@@ -256,7 +277,7 @@ class SoundEngine {
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
       osc.connect(filter);
       filter.connect(g);
-      g.connect(ctx.destination);
+      g.connect(out);
       osc.start(now);
       osc.stop(now + 0.95);
     });

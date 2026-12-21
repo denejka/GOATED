@@ -13,6 +13,7 @@ import {
 import { buildArena, type ArenaBuild } from './arenas';
 import { createFighterRig, type FighterRig } from './fighterMesh';
 import { sfx } from '../audio/sfx';
+import { DEFAULT_P1_KEYS, DEFAULT_P2_KEYS, type KeyBindings } from '../settings';
 import type { InputSnapshot, NetFighterState, NetStatePayload } from '../net/p2p';
 
 const STAGE_HALF_WIDTH = 9.4;
@@ -181,6 +182,8 @@ export class GameEngine {
   private lastFrame = 0;
 
   private keys = new Set<string>();
+  private p1Keys: KeyBindings = { ...DEFAULT_P1_KEYS };
+  private p2Keys: KeyBindings = { ...DEFAULT_P2_KEYS };
   private remoteInput: InputSnapshot = emptyInput();
   private aiTimer = 0;
   private aiDecision: InputSnapshot = emptyInput();
@@ -444,31 +447,38 @@ export class GameEngine {
     this.emitHud();
   }
 
+  public setKeyBindings(p1: KeyBindings, p2: KeyBindings): void {
+    this.p1Keys = { ...p1 };
+    this.p2Keys = { ...p2 };
+  }
+
   private readP1Input(): InputSnapshot {
     const k = this.keys;
+    const b = this.p1Keys;
     return {
-      left: k.has('KeyA') || Boolean(this.touchP1.left),
-      right: k.has('KeyD') || Boolean(this.touchP1.right),
-      up: k.has('KeyW') || Boolean(this.touchP1.up),
-      down: k.has('KeyS') || Boolean(this.touchP1.down),
-      block: k.has('ShiftLeft') || k.has('KeyG') || Boolean(this.touchP1.block),
-      light: k.has('KeyJ') || k.has('KeyF') || Boolean(this.touchP1.light),
-      heavy: k.has('KeyK') || k.has('KeyH') || Boolean(this.touchP1.heavy),
-      special: k.has('KeyL') || k.has('KeyE') || Boolean(this.touchP1.special),
+      left: k.has(b.left) || Boolean(this.touchP1.left),
+      right: k.has(b.right) || Boolean(this.touchP1.right),
+      up: k.has(b.up) || Boolean(this.touchP1.up),
+      down: k.has(b.down) || Boolean(this.touchP1.down),
+      block: k.has(b.block) || Boolean(this.touchP1.block),
+      light: k.has(b.light) || Boolean(this.touchP1.light),
+      heavy: k.has(b.heavy) || Boolean(this.touchP1.heavy),
+      special: k.has(b.special) || Boolean(this.touchP1.special),
     };
   }
 
   private readP2LocalInput(): InputSnapshot {
     const k = this.keys;
+    const b = this.p2Keys;
     return {
-      left: k.has('ArrowLeft'),
-      right: k.has('ArrowRight'),
-      up: k.has('ArrowUp'),
-      down: k.has('ArrowDown'),
-      block: k.has('ShiftRight') || k.has('Numpad0') || k.has('Slash'),
-      light: k.has('Numpad1') || k.has('KeyU') || k.has('Comma'),
-      heavy: k.has('Numpad2') || k.has('KeyI') || k.has('Period'),
-      special: k.has('Numpad3') || k.has('KeyO') || k.has('Enter'),
+      left: k.has(b.left),
+      right: k.has(b.right),
+      up: k.has(b.up),
+      down: k.has(b.down),
+      block: k.has(b.block),
+      light: k.has(b.light),
+      heavy: k.has(b.heavy),
+      special: k.has(b.special),
     };
   }
 

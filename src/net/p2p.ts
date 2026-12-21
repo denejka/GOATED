@@ -15,11 +15,14 @@ export interface InputSnapshot {
 export type NetMessage =
   | { type: 'hello'; room: string }
   | { type: 'welcome'; room: string }
-  | { type: 'ready'; fighterId: FighterId; arenaId: ArenaId }
+  | { type: 'pick'; fighterId: FighterId }
+  | { type: 'readyToggle'; ready: boolean }
+  | { type: 'arena'; arenaId: ArenaId | 'random' }
   | { type: 'start'; p1: FighterId; p2: FighterId; arena: ArenaId }
   | { type: 'input'; input: InputSnapshot }
   | { type: 'state'; payload: NetStatePayload }
-  | { type: 'rematch' };
+  | { type: 'rematch' }
+  | { type: 'toLobby' };
 
 export interface NetFighterState {
   x: number;
