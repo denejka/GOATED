@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "nostr-tools": "^2.26.1",
     "three": "^0.174.0"
   },
   "devDependencies": {
