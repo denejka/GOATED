@@ -12,12 +12,12 @@ export interface ArenaBuild {
 
 const bgLoader = new THREE.TextureLoader();
 
-// Per-arena vertical offset computed so camera ray through fighters' boots (Y=0, Z=0)
-// hits the exact painted fighting floor/rails/asphalt on the background plane at Z=-5.2
+// Each arena uses the PURE 16:9 artwork (no mirrored strips), sized generously so it fills
+// 100% of 16:9 / 16:10 / 4:3 viewports edge-to-edge while keeping the painted floor aligned at Y=0.
 const ARENA_LAYOUT: Record<ArenaId, { y: number; bgHex: number; floorOpacity: number }> = {
-  tram: { y: 8.2, bgHex: 0x0c131c, floorOpacity: 0.14 },
-  overpass: { y: 9.0, bgHex: 0x0b1018, floorOpacity: 0.12 },
-  courtyard: { y: 9.1, bgHex: 0x0d1218, floorOpacity: 0.12 },
+  tram: { y: 6.4, bgHex: 0x0c131c, floorOpacity: 0.14 },
+  overpass: { y: 6.8, bgHex: 0x0b1018, floorOpacity: 0.12 },
+  courtyard: { y: 6.9, bgHex: 0x0d1218, floorOpacity: 0.12 },
 };
 
 export function buildArena(id: ArenaId): ArenaBuild {
@@ -31,16 +31,13 @@ export function buildArena(id: ArenaId): ArenaBuild {
   tex.magFilter = THREE.NearestFilter;
   tex.minFilter = THREE.LinearFilter;
 
-  // Extended 1440x1080 stage backdrop: original 16:9 art stays at identical world coordinates
-  // while the extra bottom pavement fills cleanly behind the HUD footer with zero dark-blue gap
   const bgPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(34, 25.5),
+    new THREE.PlaneGeometry(39.2, 22.05),
     new THREE.MeshBasicMaterial({ map: tex, depthWrite: false })
   );
-  bgPlane.position.set(0, cfg.y - 3.1875, -5.2);
+  bgPlane.position.set(0, cfg.y, -5.2);
   group.add(bgPlane);
 
-  // Subtle translucent wet-floor tint to anchor fighter contact shadows without covering artwork
   const floorMat = new THREE.MeshBasicMaterial({
     color: cfg.bgHex,
     transparent: true,
@@ -52,7 +49,6 @@ export function buildArena(id: ArenaId): ArenaBuild {
   floor.position.set(0, -0.02, -0.2);
   group.add(floor);
 
-  // ---- ATMOSPHERIC WEATHER PER LOCATION ----
   if (id === 'overpass') {
     const count = 240;
     const positions = new Float32Array(count * 3);
