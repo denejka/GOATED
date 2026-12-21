@@ -1310,7 +1310,7 @@ export class GameEngine {
   private updateCamera(dt: number): void {
     if (!this.p1 || !this.p2) return;
     const midX = (this.p1.x + this.p2.x) * 0.5;
-    const clampedMidX = Math.max(-3.6, Math.min(3.6, midX));
+    const clampedMidX = Math.max(-2.4, Math.min(2.4, midX));
     const dist = Math.abs(this.p1.x - this.p2.x);
     const targetZ = Math.min(12.0, Math.max(9.6, 9.0 + dist * 0.34));
     const targetY = 3.0 + Math.max(this.p1.y, this.p2.y) * 0.2;

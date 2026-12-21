@@ -31,11 +31,13 @@ export function buildArena(id: ArenaId): ArenaBuild {
   tex.magFilter = THREE.NearestFilter;
   tex.minFilter = THREE.LinearFilter;
 
+  // 44 x 33 preserves the exact 4:3 (1440x1080) aspect ratio while covering even 21:9 ultrawide
+  // screens at full camera pan with zero left/right/bottom gaps on any arena.
   const bgPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(34, 25.5),
+    new THREE.PlaneGeometry(44, 33),
     new THREE.MeshBasicMaterial({ map: tex, depthWrite: false })
   );
-  bgPlane.position.set(0, cfg.y - 3.1875, -5.2);
+  bgPlane.position.set(0, cfg.y - 4.125, -5.2);
   group.add(bgPlane);
 
   const floorMat = new THREE.MeshBasicMaterial({
