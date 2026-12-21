@@ -1,4 +1,4 @@
-import { generateSecretKey, finalizeEvent } from 'nostr-tools';
+import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import type { ArenaId, FighterId } from '../game/characters';
 
 export interface InputSnapshot {
@@ -13,6 +13,8 @@ export interface InputSnapshot {
 }
 
 export type NetMessage =
+  | { type: 'hello'; room: string }
+  | { type: 'welcome'; room: string }
   | { type: 'ready'; fighterId: FighterId; arenaId: ArenaId }
   | { type: 'start'; p1: FighterId; p2: FighterId; arena: ArenaId }
   | { type: 'input'; input: InputSnapshot }
@@ -50,46 +52,17 @@ export interface NetStatePayload {
 
 export type ConnectionStatus = 'idle' | 'creating' | 'waiting' | 'connecting' | 'connected' | 'error';
 
-const ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:global.stun.twilio.com:3478' },
-  {
-    urls: 'turn:openrelay.metered.ca:80',
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
-  },
-  {
-    urls: 'turn:openrelay.metered.ca:443',
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
-  },
-  {
-    urls: 'turn:openrelay.metered.ca:443?transport=tcp',
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
-  },
-];
-
-// Public CORS-free WebSocket relays tested live with Origin: https://denejka.github.io
-const RELAYS = [
-  'wss://nos.lol',
-  'wss://relay.primal.net',
-];
-
-const SIGNAL_KIND = 24133;
+const SUPABASE_URL = 'https://geycfrgxhhgvbbmjtdmt.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_LgjPNWUV3lP7T9g-IL2rPA_7Q8z17UQ';
 
 /**
- * Pure WebRTC DataChannel using dual public Nostr WebSocket relays strictly for
- * tiny ephemeral signaling events (join -> offer -> answer).
- * Zero PeerJS, zero CORS/HTTP 403 issues, full-speed P2P during fights.
+ * Low-latency WebSocket multiplayer via Supabase Realtime Broadcast.
+ * Runs over standard HTTPS/WSS port 443 — works reliably across cities, NATs, and mobile carriers.
  */
 export class P2PManager {
-  private pc: RTCPeerConnection | null = null;
-  private dc: RTCDataChannel | null = null;
-  private sockets: WebSocket[] = [];
-  private sk: Uint8Array = generateSecretKey();
-  private seenIds = new Set<string>();
+  private supabase: SupabaseClient;
+  private channel: RealtimeChannel | null = null;
+  private connected = false;
   private retryTimer: ReturnType<typeof setInterval> | null = null;
   private connTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -98,6 +71,14 @@ export class P2PManager {
   public status: ConnectionStatus = 'idle';
   public onStatus?: (status: ConnectionStatus, info?: string) => void;
   public onMessage?: (msg: NetMessage) => void;
+
+  constructor() {
+    this.supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+      realtime: {
+        params: { eventsPerSecond: 40 },
+      },
+    });
+  }
 
   private makeCode(): string {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -108,168 +89,58 @@ export class P2PManager {
     return code;
   }
 
-  private tag(code: string, role: 'join' | 'offer' | 'answer'): string {
-    return `goated-mk-${code.toLowerCase()}-${role}`;
-  }
-
-  private waitForIce(pc: RTCPeerConnection, timeoutMs = 4500): Promise<void> {
-    if (pc.iceGatheringState === 'complete') return Promise.resolve();
-    return new Promise((resolve) => {
-      const done = () => {
-        clearTimeout(timer);
-        pc.removeEventListener('icegatheringstatechange', onChange);
-        resolve();
-      };
-      const onChange = () => {
-        if (pc.iceGatheringState === 'complete') done();
-      };
-      const timer = setTimeout(done, timeoutMs);
-      pc.addEventListener('icegatheringstatechange', onChange);
-    });
-  }
-
-  private openRelays(
-    subscribeTags: string[],
-    onEvent: (dTag: string, content: string) => void,
-    onFirstOpen: () => void
-  ): void {
-    let openedOnce = false;
-    let failedCount = 0;
-
-    RELAYS.forEach((url, idx) => {
-      const ws = new WebSocket(url);
-      this.sockets.push(ws);
-
-      ws.onopen = () => {
-        ws.send(JSON.stringify([
-          'REQ',
-          `sub-${idx}`,
-          { kinds: [SIGNAL_KIND], '#d': subscribeTags, limit: 10 },
-        ]));
-        if (!openedOnce) {
-          openedOnce = true;
-          onFirstOpen();
-        }
-      };
-
-      ws.onmessage = (ev) => {
-        try {
-          const parsed = JSON.parse(String(ev.data));
-          if (parsed[0] !== 'EVENT' || !parsed[2]) return;
-          const event = parsed[2] as { id: string; tags: string[][]; content: string };
-          if (this.seenIds.has(event.id)) return;
-          this.seenIds.add(event.id);
-          const dEntry = event.tags.find((t) => t[0] === 'd');
-          if (dEntry && dEntry[1]) {
-            onEvent(dEntry[1], event.content);
-          }
-        } catch {}
-      };
-
-      ws.onerror = () => {
-        failedCount += 1;
-        if (failedCount >= RELAYS.length && !openedOnce) {
-          this.setStatus('error', 'Нет связи с сигнальными реле');
-        }
-      };
-    });
-  }
-
-  private broadcast(dTag: string, content: string): void {
-    const ev = finalizeEvent(
-      {
-        kind: SIGNAL_KIND,
-        created_at: Math.floor(Date.now() / 1000),
-        tags: [['d', dTag]],
-        content,
+  private setupChannel(code: string, isHost: boolean): RealtimeChannel {
+    const channel = this.supabase.channel(`goated-room-${code}`, {
+      config: {
+        broadcast: { self: false, ack: false },
       },
-      this.sk
-    );
-    const frame = JSON.stringify(['EVENT', ev]);
-    for (const ws of this.sockets) {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(frame);
+    });
+
+    channel.on('broadcast', { event: 'msg' }, (ev) => {
+      const msg = ev.payload as NetMessage | undefined;
+      if (!msg) return;
+
+      if (msg.type === 'hello' && isHost) {
+        this.connected = true;
+        this.sendRaw({ type: 'welcome', room: code });
+        this.setStatus('connected', code);
+        return;
       }
-    }
+
+      if (msg.type === 'welcome' && !isHost) {
+        this.clearTimers();
+        this.connected = true;
+        this.setStatus('connected', code);
+        return;
+      }
+
+      this.onMessage?.(msg);
+    });
+
+    return channel;
   }
 
-  private attachChannel(channel: RTCDataChannel): void {
-    this.dc = channel;
-    channel.onopen = () => {
-      this.clearTimers();
-      this.closeRelays();
-      this.setStatus('connected', this.roomCode);
-    };
-    channel.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(String(ev.data)) as NetMessage;
-        this.onMessage?.(msg);
-      } catch {}
-    };
-    channel.onclose = () => {
-      this.setStatus('idle', 'Соперник отключился');
-      this.dc = null;
-    };
-    channel.onerror = () => {
-      this.setStatus('error', 'Сбой канала данных');
-    };
-  }
-
-  public async createRoom(): Promise<void> {
+  public createRoom(): void {
     this.disconnect();
     this.isHost = true;
+    this.connected = false;
     this.roomCode = this.makeCode();
-    this.sk = generateSecretKey();
     this.setStatus('creating', this.roomCode);
 
-    const joinTag = this.tag(this.roomCode, 'join');
-    const offerTag = this.tag(this.roomCode, 'offer');
-    const answerTag = this.tag(this.roomCode, 'answer');
+    const ch = this.setupChannel(this.roomCode, true);
+    this.channel = ch;
 
-    let offerSent = false;
-
-    this.openRelays(
-      [joinTag, answerTag],
-      async (dTag, content) => {
-        if (dTag === joinTag && !offerSent) {
-          offerSent = true;
-          try {
-            const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-            this.pc = pc;
-            const dc = pc.createDataChannel('goated', { ordered: true });
-            this.attachChannel(dc);
-
-            pc.onconnectionstatechange = () => {
-              if (pc.connectionState === 'failed') {
-                this.setStatus('error', 'Не удалось установить P2P-канал');
-              }
-            };
-
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            await this.waitForIce(pc);
-            this.broadcast(offerTag, JSON.stringify(pc.localDescription));
-          } catch {
-            offerSent = false;
-            this.setStatus('error', 'Ошибка WebRTC при создании комнаты');
-          }
-          return;
-        }
-
-        if (dTag === answerTag && this.pc && this.pc.signalingState === 'have-local-offer') {
-          try {
-            const answer = JSON.parse(content) as RTCSessionDescriptionInit;
-            await this.pc.setRemoteDescription(answer);
-          } catch {}
-        }
-      },
-      () => {
+    ch.subscribe((status) => {
+      if (this.channel !== ch) return;
+      if (status === 'SUBSCRIBED') {
         this.setStatus('waiting', this.roomCode);
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        this.setStatus('error', 'Не удалось подключиться к серверу комнат');
       }
-    );
+    });
   }
 
-  public async joinRoom(code: string): Promise<void> {
+  public joinRoom(code: string): void {
     const clean = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (clean.length < 3) {
       this.setStatus('error', 'Введите код комнаты');
@@ -277,66 +148,47 @@ export class P2PManager {
     }
     this.disconnect();
     this.isHost = false;
+    this.connected = false;
     this.roomCode = clean;
-    this.sk = generateSecretKey();
     this.setStatus('connecting', clean);
 
-    const joinTag = this.tag(clean, 'join');
-    const offerTag = this.tag(clean, 'offer');
-    const answerTag = this.tag(clean, 'answer');
+    const ch = this.setupChannel(clean, false);
+    this.channel = ch;
 
-    let handledOffer = false;
-
-    this.openRelays(
-      [offerTag],
-      async (dTag, content) => {
-        if (dTag !== offerTag || handledOffer) return;
-        handledOffer = true;
-        if (this.retryTimer) {
-          clearInterval(this.retryTimer);
-          this.retryTimer = null;
-        }
-        try {
-          const offer = JSON.parse(content) as RTCSessionDescriptionInit;
-          const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-          this.pc = pc;
-          pc.ondatachannel = (ev) => this.attachChannel(ev.channel);
-          pc.onconnectionstatechange = () => {
-            if (pc.connectionState === 'failed') {
-              this.setStatus('error', 'Не удалось соединиться с хостом');
-            }
-          };
-
-          await pc.setRemoteDescription(offer);
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          await this.waitForIce(pc);
-          this.broadcast(answerTag, JSON.stringify(pc.localDescription));
-        } catch {
-          this.setStatus('error', 'Ошибка WebRTC при входе');
-        }
-      },
-      () => {
-        // Ping host immediately and retry every 1.4s until offer arrives
-        this.broadcast(joinTag, 'join');
+    ch.subscribe((status) => {
+      if (this.channel !== ch) return;
+      if (status === 'SUBSCRIBED') {
+        this.sendRaw({ type: 'hello', room: clean });
         this.retryTimer = setInterval(() => {
-          if (!handledOffer) this.broadcast(joinTag, 'join');
-        }, 1400);
-      }
-    );
+          if (!this.connected && this.channel === ch) {
+            this.sendRaw({ type: 'hello', room: clean });
+          }
+        }, 1200);
 
-    this.connTimer = setTimeout(() => {
-      if (!this.isConnected()) {
-        this.clearTimers();
-        this.closeRelays();
-        this.setStatus('error', `Комната ${clean} не отвечает — проверьте код`);
+        this.connTimer = setTimeout(() => {
+          if (!this.connected && this.channel === ch) {
+            this.clearTimers();
+            this.setStatus('error', `Комната ${clean} не отвечает — проверьте код`);
+          }
+        }, 10000);
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        this.setStatus('error', 'Не удалось подключиться к серверу комнат');
       }
-    }, 15000);
+    });
+  }
+
+  private sendRaw(msg: NetMessage): void {
+    if (!this.channel) return;
+    this.channel.send({
+      type: 'broadcast',
+      event: 'msg',
+      payload: msg,
+    });
   }
 
   public send(msg: NetMessage): void {
-    if (this.dc && this.dc.readyState === 'open') {
-      this.dc.send(JSON.stringify(msg));
+    if (this.connected) {
+      this.sendRaw(msg);
     }
   }
 
@@ -356,28 +208,17 @@ export class P2PManager {
     }
   }
 
-  private closeRelays(): void {
-    for (const ws of this.sockets) {
-      try { ws.close(); } catch {}
-    }
-    this.sockets = [];
-  }
-
   public isConnected(): boolean {
-    return !!(this.dc && this.dc.readyState === 'open');
+    return this.connected;
   }
 
   public disconnect(): void {
     this.clearTimers();
-    this.closeRelays();
-    this.seenIds.clear();
-    if (this.dc) {
-      try { this.dc.close(); } catch {}
-      this.dc = null;
-    }
-    if (this.pc) {
-      try { this.pc.close(); } catch {}
-      this.pc = null;
+    this.connected = false;
+    if (this.channel) {
+      const ch = this.channel;
+      this.channel = null;
+      try { this.supabase.removeChannel(ch); } catch {}
     }
     this.status = 'idle';
   }
